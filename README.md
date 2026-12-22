@@ -9,11 +9,12 @@ patched Maps, while its window is on the cluster:
 - keeps the car at the bottom centre of the map (50 % across, 71 % down);
 - puts the speedometer, with its speed-limit sign, beside the car;
 - shows the trip summary (time left, distance, arrival) as a box at the bottom centre, without the menu under it;
-- hides the buttons nobody can touch there (search, sound, overview, compass, my location).
+- hides the buttons nobody can touch there (search, sound, overview, compass, my location);
+- without a route, shows only the map: no search bar, category chips, explore sheet or tabs.
 
-On the centre display Maps is unchanged, and moving the window back restores everything. The window is moved by
-[QuickSettings](https://github.com/carlosrpg/QuickSettings) (its Cluster button, or by itself when a route starts);
-there is one Maps window, on one display at a time.
+On the centre display Maps is unchanged. Both screens show Maps at once: Maps' own window stays on the centre
+display, and [QuickSettings](https://github.com/carlosrpg/QuickSettings) opens a second one,
+`ClusterMapsActivity`, on the cluster (see [Two windows](#two-windows)).
 
 The build also signs in with Google through **microG** and checks this repository for updates.
 
@@ -47,9 +48,10 @@ jar), Python 3. A build takes about six minutes, nearly all of it apktool rebuil
 2. **The car's place on the map** (`tools/camera.py`). Maps' camera position carries a look-ahead: where its target
    sits in the window. The class is found by its `toString` labels, and the look-ahead goes through
    `ClusterLayout.lookAhead` as each camera position is built.
-3. **microG** (`tools/microg.py`, below).
-4. **One call** at the top of the Application's `onCreate` (`tools/hook_oncreate.py`): `ClusterLayout.install`.
-5. **The patch classes** (`src/`), compiled to a dex added after Maps' last one, and the install permission in the
+3. **The cluster window** (`tools/cluster_activity.py`, [Two windows](#two-windows)).
+4. **microG** (`tools/microg.py`, below).
+5. **One call** at the top of the Application's `onCreate` (`tools/hook_oncreate.py`): `ClusterLayout.install`.
+6. **The patch classes** (`src/`), compiled to a dex added after Maps' last one, and the install permission in the
    manifest (for the updater).
 
 Maps' dex files are full (65536 method references each), so a class that gains a call to the patch classes moves to
@@ -59,6 +61,34 @@ the dex files and the manifest differ (`tools/verify.py` checks it).
 Nothing depends on Maps' obfuscated names: views are found by resource-id name (`trip_pager_container`, `nav_sheet`,
 `speedometer`, `speed_limit`, ...), classes by stable strings, and every tool fails the build loudly when it does not
 find what it expects.
+
+## Two windows
+
+Maps' own activity, `MapsActivity`, is singleTask: a second window started through it lands on Maps' own task and
+moves it. So `tools/cluster_activity.py` adds `com.carlosrpg.mapscluster.ClusterMapsActivity`, a subclass of
+`MapsActivity` (made non-final) declared by a copy of its manifest entry with a standard launch mode and no intent
+filters. QuickSettings starts it on the cluster as a document task of its own; Maps' window on the centre display
+is not touched.
+
+- Both windows belong to one Maps: a route started in the centre window shows in the cluster window at once, with
+  the cluster layout, and ends in both. A cluster window opened while a route is already running does not join it:
+  it shows the map only until the next route starts. Open it first (QuickSettings does, with "on both screens" on,
+  each time Maps comes to the front).
+- The car's place is decided per window. Each map is drawn by a render thread of its own, and a map's frames are
+  built on it: `ClusterLayout.lookAhead` replaces the look-ahead only on the render thread of the cluster window's
+  map (the thread and the map's surface hold the same renderer object).
+- A new cluster window replaces an older one; QuickSettings' bring-back closes it (a package-targeted
+  `com.carlosrpg.mapscluster.CLOSE_CLUSTER_WINDOW` broadcast); and 2 s after Maps' centre window closes, the cluster
+  window closes too.
+- Moving Maps' own window to the cluster (QuickSettings does that with an unpatched Maps) still works and gets the
+  same layout.
+
+To open and close the cluster window by hand (display 2 is the cluster):
+
+```bash
+adb shell am start --display 2 --windowingMode 1 -f 0x10080000 -n com.google.android.apps.maps/com.carlosrpg.mapscluster.ClusterMapsActivity
+adb shell am broadcast -a com.carlosrpg.mapscluster.CLOSE_CLUSTER_WINDOW -p com.google.android.apps.maps
+```
 
 ## microG (no Google Play services)
 
@@ -121,6 +151,7 @@ The cluster positions are constants at the top of `ClusterLayout.java`. To see t
 - `src/com/carlosrpg/mapscluster/Updater.java`, `UpdateTag.java`: update check, download and install.
 - `tools/signature.py`: original certificate (writes `gen/OriginalCert.java`).
 - `tools/camera.py`, `tools/hook_oncreate.py`, `tools/microg.py`, `tools/smali.py`: the hooks in Maps' code.
+- `tools/cluster_activity.py`: adds the cluster window class (ClusterMapsActivity).
 - `tools/assemble.py`, `tools/manifest.py`, `tools/verify.py`: APK assembly, manifest edits and checks.
 - `tools/apkmirror.py`, `tools/maps_input.sh`: the input APK.
 - `patch.sh`: the whole process.

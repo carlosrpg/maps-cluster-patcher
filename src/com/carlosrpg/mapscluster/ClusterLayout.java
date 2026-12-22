@@ -2,28 +2,46 @@ package com.carlosrpg.mapscluster;
 
 import android.app.Activity;
 import android.app.Application;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
 import android.view.Display;
+import android.view.SurfaceView;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewParent;
 import android.view.ViewTreeObserver;
 
+import java.lang.ref.WeakReference;
+import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
+import java.util.ArrayList;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+
 /**
- * Google Maps' navigation screen on the instrument cluster. When a Maps window is on a landscape display other than
- * the default one (the cluster), only a central ellipse of it is visible; there the turn card is narrowed and moved to
- * the ellipse's north-west, the trip summary becomes a box at the bottom centre, the car marker sits just above it
- * with the speedometer (and its speed-limit sign) beside it, and the buttons that would cover the map are hidden. Back on the centre
- * display everything is restored.
+ * Google Maps on the instrument cluster. When a Maps window is on a landscape display other than the default one
+ * (the cluster), only a central ellipse of it is visible; there the turn card is narrowed and moved to the ellipse's
+ * north-west, the trip summary becomes a box at the bottom centre, the car marker sits just above it with the
+ * speedometer (and its speed-limit sign) beside it, and everything else over the map is hidden: buttons, and without
+ * a route Maps' whole home screen. Back on the centre display everything is restored.
+ *
+ * Maps can show on both displays at once: its own window on the centre one and ClusterMapsActivity on the cluster.
  *
  * Maps' views are found by resource-id name, which survives its obfuscation. Positions are fractions of the cluster
  * window, matched to the car's 1920x720 cluster and to the patched Waze's layout there.
  */
 public final class ClusterLayout implements Application.ActivityLifecycleCallbacks {
     private static final String TAG = "MapsCluster";
+    private static final String MAIN_ACTIVITY = "com.google.android.maps.MapsActivity";
 
     // turn card: its centre x and top, the widest it shows (px) and its scale (the cluster is 107 dpi: Maps draws small)
     private static final float navX = 583f / 1920f, navTop = 0.3f, navMaxWidth = 450f, navScale = 1.5f;
@@ -33,11 +51,16 @@ public final class ClusterLayout implements Application.ActivityLifecycleCallbac
     private static final float carX = 0.5f, carY = 0.71f;
     // speedometer and speed-limit sign: their left edge and centre height, beside the car marker
     private static final float speedX = 0.55f, speedScale = 2.2f;
-    /** Buttons over the map that nobody can touch on the cluster. */
+    /** Buttons and panels over the map that nobody can touch on the cluster. */
     private static final String[] HIDDEN = {
         "nav_search_fab_button", "nav_overview_fab", "qu_mylocation_container", "compass_container",
         "nav_sheet_content",   // the menu under the trip summary
+        // Maps' home screen: search bar, category chips, explore sheet, bottom tabs, layer and directions buttons
+        "search_omnibox_container", "below_search_omnibox_container", "home_bottom_sheet_container", "footer_container",
+        "map_controls_container", "sidequest_container", "header_container",
     };
+    /** Holds the trip summary during a route, and the explore and directions sheets otherwise: hidden without a route. */
+    private static final String SHEETS = "custom_slider_container";
     /** Maps moves and resizes its panels without a layout pass (sheet slides, speed updates): re-applied this often. */
     private static final long REAPPLY_MS = 1000;
 
@@ -51,19 +74,85 @@ public final class ClusterLayout implements Application.ActivityLifecycleCallbac
     public static void install(Application application) {
         try {
             application.registerActivityLifecycleCallbacks(new ClusterLayout());
+            listenForQuickSettings(application);
             Log.i(TAG, "installed");
         } catch (Throwable t) {
             Log.w(TAG, "install failed", t);
         }
     }
 
-    @Override public void onActivityCreated(Activity a, Bundle b) { attach(a); }
+    // ---- two windows: Maps' own on the centre display, ClusterMapsActivity (the map) on the cluster ---------------
+    // QuickSettings starts ClusterMapsActivity (tools/cluster_activity.py) on the cluster as a document task of its
+    // own: Maps' own window, wherever it was started from, stays on the centre display.
+
+    static final String CLUSTER_ACTIVITY = "com.carlosrpg.mapscluster.ClusterMapsActivity";
+    /** Sent by QuickSettings (package-targeted) to close Maps' window on the cluster: its bring-back. */
+    static final String ACTION_CLOSE_CLUSTER = "com.carlosrpg.mapscluster.CLOSE_CLUSTER_WINDOW";
+    /** After the last centre window really closes, the cluster window waits this long, then closes too. */
+    private static final long ORPHAN_MS = 2000;
+
+    /** Every live Maps main window (MapsActivity or its cluster subclass). */
+    private static final List<WeakReference<Activity>> WINDOWS = new ArrayList<>();
+
+    private static boolean isMain(Activity a) {
+        for (Class<?> c = a.getClass(); c != null; c = c.getSuperclass()) if (MAIN_ACTIVITY.equals(c.getName())) return true;
+        return false;
+    }
+
+    private static boolean isClusterWindow(Activity a) { return CLUSTER_ACTIVITY.equals(a.getClass().getName()); }
+
+    @Override public void onActivityCreated(Activity a, Bundle b) {
+        if (isClusterWindow(a)) for (Activity w : windows(true)) w.finish();   // a new cluster window replaces an older one
+        if (isMain(a)) WINDOWS.add(new WeakReference<>(a));
+        attach(a);
+    }
     @Override public void onActivityResumed(Activity a) { attach(a); Updater.onResume(a); }
     @Override public void onActivityStarted(Activity a) {}
     @Override public void onActivityPaused(Activity a) {}
     @Override public void onActivityStopped(Activity a) {}
     @Override public void onActivitySaveInstanceState(Activity a, Bundle b) {}
-    @Override public void onActivityDestroyed(Activity a) {}
+    @Override public void onActivityDestroyed(Activity a) {
+        boolean wasCentre = isMain(a) && !isClusterWindow(a);
+        for (Iterator<WeakReference<Activity>> it = WINDOWS.iterator(); it.hasNext(); ) {
+            Activity w = it.next().get();
+            if (w == null || w == a) it.remove();
+        }
+        // Maps closed on the centre display (not recreated): the map on the cluster would stay with nobody to drive it
+        if (wasCentre && a.isFinishing()) {
+            MAIN.postDelayed(new Runnable() {
+                @Override public void run() {
+                    if (!windows(false).isEmpty()) return;
+                    for (Activity w : windows(true)) {
+                        Log.i(TAG, "Maps closed on the centre display: closing its cluster window");
+                        w.finish();
+                    }
+                }
+            }, ORPHAN_MS);
+        }
+    }
+
+    /** Live, not finishing cluster windows (true) or Maps' own windows (false). */
+    private static List<Activity> windows(boolean cluster) {
+        List<Activity> out = new ArrayList<>();
+        for (WeakReference<Activity> ref : WINDOWS) {
+            Activity w = ref.get();
+            if (w != null && !w.isFinishing() && !w.isDestroyed() && isClusterWindow(w) == cluster) out.add(w);
+        }
+        return out;
+    }
+
+    private static void listenForQuickSettings(Application application) {
+        BroadcastReceiver r = new BroadcastReceiver() {
+            @Override public void onReceive(Context context, Intent intent) {
+                Log.i(TAG, "QuickSettings: close the cluster window");
+                for (Activity w : windows(true)) w.finish();
+            }
+        };
+        IntentFilter f = new IntentFilter(ACTION_CLOSE_CLUSTER);
+        // exported: QuickSettings is another app (the flag is required from Android 13 for this targetSdk)
+        if (Build.VERSION.SDK_INT >= 33) application.registerReceiver(r, f, Context.RECEIVER_EXPORTED);
+        else application.registerReceiver(r, f);
+    }
 
     // A tag key needs a resource-id-shaped int; these are in the app package range and unused by Maps.
     private static final int R_LISTENER = 0x7f5a7e01, R_ON_CLUSTER = 0x7f5a7e02, R_WIDTH = 0x7f5a7e03, R_VISIBILITY = 0x7f5a7e04;
@@ -100,9 +189,11 @@ public final class ClusterLayout implements Application.ActivityLifecycleCallbac
             View speed = limit != null && limit.getParent() instanceof View ? (View) limit.getParent() : byName(root, "speedometer");
             for (String name : HIDDEN) hide(byName(root, name), cluster);
             hide(buttonColumn(root), cluster);
+            hide(byName(root, SHEETS), cluster && !(nav != null && nav.isShown()));   // no route: only the map
+            if (cluster) clusterMap = mapSurface(root);
             int w = root.getWidth(), h = root.getHeight();
             if (cluster) {
-                if (clusterRoot != root) { clusterRoot = root; clusterActive = true; MAIN.postDelayed(REAPPLY, REAPPLY_MS); }
+                if (clusterRoot != root) { clusterRoot = root; RENDERS_CLUSTER.clear(); clusterActive = true; MAIN.postDelayed(REAPPLY, REAPPLY_MS); }
                 if (nav != null) { width(nav, (int) (navMaxWidth / navScale)); place(nav, navScale, navX * w, navTop * h, 0.5f, 0f); }
                 if (eta != null && header != null && header.getHeight() > 0) {
                     width(eta, (int) (etaWidth / etaScale));
@@ -111,7 +202,7 @@ public final class ClusterLayout implements Application.ActivityLifecycleCallbac
                 if (speed != null) { unclip(root, speed); place(speed, speedScale, speedX * w, carY * h, 0f, 0.5f); }
             } else {
                 for (View v : new View[] {nav, eta, speed}) restore(v);
-                if (clusterRoot == root) { clusterRoot = null; clusterActive = false; }
+                if (clusterRoot == root) leftCluster();
             }
         } catch (Throwable t) {
             Log.w(TAG, "apply failed", t);
@@ -122,7 +213,7 @@ public final class ClusterLayout implements Application.ActivityLifecycleCallbac
         @Override public void run() {
             View root = clusterRoot;
             if (root == null) return;
-            if (!root.isAttachedToWindow()) { clusterRoot = null; clusterActive = false; return; }
+            if (!root.isAttachedToWindow()) { leftCluster(); return; }
             apply(root);
             if (clusterRoot == root) MAIN.postDelayed(this, REAPPLY_MS);
         }
@@ -140,19 +231,33 @@ public final class ClusterLayout implements Application.ActivityLifecycleCallbac
 
     // ---- car marker ---------------------------------------------------------------------------------------------
     // Maps' camera position carries a look-ahead: where its target (the car, while navigating) sits in the window,
-    // x and y in -1..1 from the centre. tools/camera.py routes it here as every camera position is built.
+    // x and y in -1..1 from the centre. tools/camera.py routes it here as every camera position is built. Maps can
+    // have a window on each display, each with its own map; a map's frames are built on its own render thread, so
+    // the look-ahead is replaced only on the render thread of the cluster window's map.
 
-    private static java.lang.reflect.Constructor<?> lookAheadNew;
     private static Object clusterLookAhead;
     private static boolean lookAheadFailed;
+    /** The map surface of the window on the cluster. */
+    private static volatile View clusterMap;
+    /** Thread -> whether it renders the cluster window's map; emptied when that window changes. */
+    private static final Map<Thread, Boolean> RENDERS_CLUSTER = new ConcurrentHashMap<>();
 
-    /** The look-ahead Maps should use: on the cluster the one that puts the target at (carX, carY). */
+    /** The look-ahead Maps should use: for the cluster window's map the one that puts the target at (carX, carY). */
     public static Object lookAhead(Object maps) {
         if (!clusterActive || lookAheadFailed || maps == null) return maps;
         try {
+            Thread thread = Thread.currentThread();
+            Boolean mine = RENDERS_CLUSTER.get(thread);
+            if (mine == null) {
+                View map = clusterMap;
+                if (map == null) return maps;
+                mine = sharesField(thread, map);
+                RENDERS_CLUSTER.put(thread, mine);
+                if (mine) Log.i(TAG, "the cluster map is rendered by " + thread.getName() + " #" + thread.getId());
+            }
+            if (!mine) return maps;
             if (clusterLookAhead == null) {
-                lookAheadNew = maps.getClass().getConstructor(float.class, float.class);
-                clusterLookAhead = lookAheadNew.newInstance(2f * carX - 1f, 2f * carY - 1f);
+                clusterLookAhead = maps.getClass().getConstructor(float.class, float.class).newInstance(2f * carX - 1f, 2f * carY - 1f);
                 Log.i(TAG, "look-ahead on the cluster: " + clusterLookAhead + " (Maps' own: " + maps + ")");
             }
             return clusterLookAhead;
@@ -161,6 +266,40 @@ public final class ClusterLayout implements Application.ActivityLifecycleCallbac
             Log.w(TAG, "look-ahead failed; the car keeps Maps' position", t);
             return maps;
         }
+    }
+
+    /** Maps' render thread and the surface it draws hold the same renderer object: whether [thread] and [surface]
+     *  share one in their own fields. */
+    private static boolean sharesField(Thread thread, View surface) throws IllegalAccessException {
+        if (thread.getClass() == Thread.class) return false;
+        for (Field f : thread.getClass().getDeclaredFields()) {
+            if (f.getType().isPrimitive() || Modifier.isStatic(f.getModifiers())) continue;
+            f.setAccessible(true);
+            Object held = f.get(thread);
+            if (held == null) continue;
+            for (Field g : surface.getClass().getDeclaredFields()) {
+                if (g.getType().isPrimitive() || Modifier.isStatic(g.getModifiers())) continue;
+                g.setAccessible(true);
+                if (g.get(surface) == held) return true;
+            }
+        }
+        return false;
+    }
+
+    /** The surface Maps draws the window's map on: the SurfaceView inside its map frame. */
+    private static View mapSurface(View root) {
+        View frame = byName(root, "map_frame");
+        if (!(frame instanceof ViewGroup)) return null;
+        ViewGroup g = (ViewGroup) frame;
+        for (int i = 0; i < g.getChildCount(); i++) if (g.getChildAt(i) instanceof SurfaceView) return g.getChildAt(i);
+        return null;
+    }
+
+    private static void leftCluster() {
+        clusterRoot = null;
+        clusterActive = false;
+        clusterMap = null;
+        RENDERS_CLUSTER.clear();
     }
 
     private static View byName(View root, String idName) {
