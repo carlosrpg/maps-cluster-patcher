@@ -8,7 +8,8 @@ patched Maps, while its window is on the cluster:
 - shows the turn card narrow (at most 450 px) at the ellipse's north-west, where the patched Waze shows its own;
 - keeps the car at the bottom centre of the map (50 % across, 71 % down);
 - puts the speedometer, with its speed-limit sign, beside the car;
-- shows the trip summary (time left, distance, arrival) as a box at the bottom centre, without the menu under it;
+- shows the trip summary (time left, distance, arrival) as a box at the bottom centre, 40 px above the edge, without
+  the menu under it;
 - hides the buttons nobody can touch there (search, sound, overview, compass, my location);
 - without a route, shows only the map: no search bar, category chips, explore sheet or tabs.
 

@@ -6,6 +6,7 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.graphics.Rect;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -46,7 +47,7 @@ public final class ClusterLayout implements Application.ActivityLifecycleCallbac
     // turn card: its centre x and top, the widest it shows (px) and its scale (the cluster is 107 dpi: Maps draws small)
     private static final float navX = 583f / 1920f, navTop = 0.3f, navMaxWidth = 450f, navScale = 1.5f;
     // trip summary (time left, distance, arrival): a box this wide at the bottom centre, this far from the bottom edge
-    private static final float etaWidth = 560f, etaScale = 1.3f, etaBottom = 8f;
+    private static final float etaWidth = 560f, etaScale = 1.3f, etaBottom = 40f;
     // the car marker (the camera's target) in the window, as fractions from the top-left corner
     private static final float carX = 0.5f, carY = 0.71f;
     // speedometer and speed-limit sign: their left edge and centre height, beside the car marker
@@ -198,10 +199,13 @@ public final class ClusterLayout implements Application.ActivityLifecycleCallbac
                 if (eta != null && header != null && header.getHeight() > 0) {
                     width(eta, (int) (etaWidth / etaScale));
                     place(eta, etaScale, 0.5f * w, h - etaBottom - etaScale * header.getHeight(), 0.5f, 0f);
+                    // the sheet goes on below its header (where the menu was): raised off the bottom edge, only the box shows
+                    eta.setClipBounds(new Rect(0, 0, eta.getWidth(), header.getHeight()));
                 }
                 if (speed != null) { unclip(root, speed); place(speed, speedScale, speedX * w, carY * h, 0f, 0.5f); }
             } else {
                 for (View v : new View[] {nav, eta, speed}) restore(v);
+                if (eta != null) eta.setClipBounds(null);
                 if (clusterRoot == root) leftCluster();
             }
         } catch (Throwable t) {
