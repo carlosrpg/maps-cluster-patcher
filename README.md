@@ -106,7 +106,8 @@ builds of YouTube are:
   microG has made it visible to Maps; microG does that when its account provider is asked, so the patch asks it as
   Maps starts. Maps' "Sign in" and "Add another account" would ask Android's `AccountManager` to add an account,
   and a car's user is often restricted from that ("this change isn't allowed by your administrator"): they ask
-  microG's provider first, then open microG's sign-in screen, and ask the provider again back in Maps.
+  microG's provider first, then open microG's sign-in screen, and ask the provider again back in Maps. The account
+  chooser's own "add account" activity, which opens Settings' add-account page (refused the same way), does the same.
 - The manifest gets microG's spoof meta-data (Maps' package and the SHA-1 of its certificate), so microG asks Google
   for tokens as the real Maps.
 
