@@ -13,8 +13,9 @@ The same changes as ReVanced/Morphe's "GmsCore support" patch, found by stable s
 4. The Google account type, "com.google", becomes microG's (<vendor>): Maps lists, adds and asks tokens for accounts
    through Android's AccountManager too, and microG keeps its accounts under its own type.
 5. Maps' AccountManager.addAccount calls ("sign in", "add another account") go through MicrogLogin.addAccount, which
-   opens microG's own sign-in screen: a car's user is often restricted from adding accounts through Android
-   ("this change isn't allowed by your administrator"). The calls' results are not used, which the tool checks.
+   asks microG for its accounts and otherwise opens microG's own sign-in screen: a car's user is often restricted
+   from adding accounts through Android ("this change isn't allowed by your administrator"). The calls' results are
+   not used, which the tool checks.
 The manifest side (spoof meta-data, queries, c2dm names) is manifest.add_microg, run by assemble.py.
 """
 import pathlib
