@@ -101,6 +101,12 @@ builds of YouTube are:
 - The client's availability check and Google signature checks pass for microG.
 - The Google account type, `com.google`, becomes microG's (`app.revanced`): Maps also lists accounts and asks for
   tokens through Android's `AccountManager`, where microG keeps its accounts under its own type.
+- Sign-in works as in the patched Waze: the account lives in microG and is added on microG's own screen, never
+  through Android (`MicrogLogin`). Maps lists accounts through Android, where microG's account shows only once
+  microG has made it visible to Maps; microG does that when its account provider is asked, so the patch asks it as
+  Maps starts. Maps' "Sign in" and "Add another account" would ask Android's `AccountManager` to add an account,
+  and a car's user is often restricted from that ("this change isn't allowed by your administrator"): they ask
+  microG's provider first, then open microG's sign-in screen, and ask the provider again back in Maps.
 - The manifest gets microG's spoof meta-data (Maps' package and the SHA-1 of its certificate), so microG asks Google
   for tokens as the real Maps.
 
@@ -149,6 +155,7 @@ The cluster positions are constants at the top of `ClusterLayout.java`. To see t
 ## Files
 
 - `src/com/carlosrpg/mapscluster/ClusterLayout.java`: the cluster layout and the car's place on the map.
+- `src/com/carlosrpg/mapscluster/MicrogLogin.java`: sign-in through microG's own screen.
 - `src/com/carlosrpg/mapscluster/Updater.java`, `UpdateTag.java`: update check, download and install.
 - `tools/signature.py`: original certificate (writes `gen/OriginalCert.java`).
 - `tools/camera.py`, `tools/hook_oncreate.py`, `tools/microg.py`, `tools/smali.py`: the hooks in Maps' code.
