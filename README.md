@@ -1,0 +1,131 @@
+# Google Maps cluster patcher
+
+Patches a Google Maps APK for a car whose instrument cluster is a second Android display (built for a Jaecoo J7,
+Android Automotive 11, 1920x720 cluster of which a central ellipse is visible). Stock Maps on that display draws its
+tablet layout: a turn card across the top-left, a menu sheet over half the map, and the car far to the right. The
+patched Maps, while its window is on the cluster:
+
+- shows the turn card narrow (at most 450 px) at the ellipse's north-west, where the patched Waze shows its own;
+- keeps the car at the bottom centre of the map (50 % across, 71 % down);
+- puts the speedometer, with its speed-limit sign, beside the car;
+- shows the trip summary (time left, distance, arrival) as a box at the bottom centre, without the menu under it;
+- hides the buttons nobody can touch there (search, sound, overview, compass, my location).
+
+On the centre display Maps is unchanged, and moving the window back restores everything. The window is moved by
+[QuickSettings](https://github.com/carlosrpg/QuickSettings) (its Cluster button, or by itself when a route starts);
+there is one Maps window, on one display at a time.
+
+The build also signs in with Google through **microG** and checks this repository for updates.
+
+## Use
+
+Git Bash on Windows, or bash on Linux:
+
+```bash
+bash patch.sh maps.apk [out.apk]
+```
+
+- The input is APKMirror's universal ("nodpi", Android 10+) APK of Google Maps: one file with every architecture.
+  `tools/apkmirror.py <dir>` downloads the latest stable one.
+- Output: `<input>-cluster.apk` next to the input by default. Signed with the key named in `signing.properties`
+  (gitignored: `storeFile`, `storePassword`, `keyAlias`, `keyPassword`; the same key as the other car apps), or
+  `KEYSTORE`/`KS_PASS`/`KS_ALIAS`/`KEY_PASS`; without either, `maps-patch.keystore` (created on first run). Keep
+  the key: later builds must use it to install over each other.
+- The result keeps Maps' application id, `com.google.android.apps.maps`, so it cannot sit next to another Google
+  Maps: uninstall that one first. Install it on the car with a file manager.
+
+Requirements: JDK 17+, the Android SDK (build-tools and a platform; `ANDROID_HOME`), apktool 3.x (`APKTOOL`, the
+jar), Python 3. A build takes about six minutes, nearly all of it apktool rebuilding Maps' ten dex files;
+`DEX_ONLY=1 bash patch.sh ...` reuses the last rebuild and only recompiles `src/`.
+
+## What it changes
+
+1. **The original certificate** (`tools/signature.py`). Maps sends its signing certificate with its requests, and
+   Google's servers answer nothing to another one: a re-signed Maps shows an empty map and "no connection". Every
+   read of `PackageInfo.signatures` in Maps' code goes through `OriginalCert`, which answers the certificate of the
+   input APK (read from its v2 signing block) for Maps' own package.
+2. **The car's place on the map** (`tools/camera.py`). Maps' camera position carries a look-ahead: where its target
+   sits in the window. The class is found by its `toString` labels, and the look-ahead goes through
+   `ClusterLayout.lookAhead` as each camera position is built.
+3. **microG** (`tools/microg.py`, below).
+4. **One call** at the top of the Application's `onCreate` (`tools/hook_oncreate.py`): `ClusterLayout.install`.
+5. **The patch classes** (`src/`), compiled to a dex added after Maps' last one, and the install permission in the
+   manifest (for the updater).
+
+Maps' dex files are full (65536 method references each), so a class that gains a call to the patch classes moves to
+a dex of its own (`tools/smali.py`). Resources and native libraries are copied byte-for-byte from the input; only
+the dex files and the manifest differ (`tools/verify.py` checks it).
+
+Nothing depends on Maps' obfuscated names: views are found by resource-id name (`trip_pager_container`, `nav_sheet`,
+`speedometer`, `speed_limit`, ...), classes by stable strings, and every tool fails the build loudly when it does not
+find what it expects.
+
+## microG (no Google Play services)
+
+The car has no Google Play services, so Maps' Play-services client is pointed at **microG**, the way ReVanced/Morphe
+builds of YouTube are:
+
+- Maps' references to `com.google.android.gms` (and the permissions, actions and provider authorities microG serves
+  under its own name) move to `app.revanced.android.gms`, the package of ReVanced GmsCore and Morphe's MicroG-RE.
+- The client's availability check and Google signature checks pass for microG.
+- The Google account type, `com.google`, becomes microG's (`app.revanced`): Maps also lists accounts and asks for
+  tokens through Android's `AccountManager`, where microG keeps its accounts under its own type.
+- The manifest gets microG's spoof meta-data (Maps' package and the SHA-1 of its certificate), so microG asks Google
+  for tokens as the real Maps.
+
+On the car: install MicroG-RE (https://github.com/MorpheApp/MicroG-RE/releases), add the Google account in its
+settings, then open Maps: it picks the account up by itself. `MICROG_SIGNATURE= bash patch.sh ...` builds for Google
+Play services instead. Without microG installed Maps still navigates, signed out.
+
+## Updates
+
+Every build from `main` has its own full version, `<Maps version>-build<N>`, where N is main's commit count
+(`BUILD_NUMBER` for `patch.sh`). It is the APK's versionName, its file name, the release tag
+(`maps-26.49.01.1032234246-build3`) and the number the app compares. Once per start, on the centre display, the app
+asks GitHub for this repository's latest release and, when that build is newer, offers to download and install it
+(`Updater.java`); Android shows its own confirm screen. If the car has no "install unknown apps" screen for Maps,
+allow it once over adb:
+
+```bash
+adb shell appops set com.google.android.apps.maps REQUEST_INSTALL_PACKAGES allow
+```
+
+A local build (`BUILD_NUMBER` unset) never asks.
+
+## CI
+
+`.github/workflows/build.yml` patches the latest stable Maps and uploads the APK: as a workflow artifact on pull
+requests, and as a GitHub release on `main`. Signing comes from the repository secrets `RELEASE_KEYSTORE_BASE64`,
+`RELEASE_STORE_PASSWORD`, `RELEASE_KEY_ALIAS` and `RELEASE_KEY_PASSWORD`.
+
+APKMirror refuses scripted downloads most of the time (HTTP 403), from CI and from a developer's machine alike. The
+build then uses the copy in this repository's `maps-input` release: the unmodified APK, a prerelease so the app's
+update check never sees it. `tools/maps_input.sh` keeps that copy current, and the pre-push hook runs it:
+
+```bash
+git config core.hooksPath .githooks
+```
+
+When APKMirror refuses the script, the hook only warns. Download the new version's universal (nodpi, Android 10+)
+APK in a browser and run `bash tools/maps_input.sh <downloaded file>`.
+
+## Updating for a future Maps
+
+Re-run `patch.sh` on the new APK. A tool that cannot place its hook stops the build and names what it looked for.
+The cluster positions are constants at the top of `ClusterLayout.java`. To see the layout decisions on a device:
+`adb logcat -s MapsCluster`.
+
+## Files
+
+- `src/com/carlosrpg/mapscluster/ClusterLayout.java`: the cluster layout and the car's place on the map.
+- `src/com/carlosrpg/mapscluster/Updater.java`, `UpdateTag.java`: update check, download and install.
+- `tools/signature.py`: original certificate (writes `gen/OriginalCert.java`).
+- `tools/camera.py`, `tools/hook_oncreate.py`, `tools/microg.py`, `tools/smali.py`: the hooks in Maps' code.
+- `tools/assemble.py`, `tools/manifest.py`, `tools/verify.py`: APK assembly, manifest edits and checks.
+- `tools/apkmirror.py`, `tools/maps_input.sh`: the input APK.
+- `patch.sh`: the whole process.
+
+Not in the repo (see `.gitignore`): APKs, the signing key and `signing.properties`, the `work/` build tree and the
+generated `gen/`.
+
+This project is not affiliated with Google. It contains no Google code: it modifies an APK you provide.

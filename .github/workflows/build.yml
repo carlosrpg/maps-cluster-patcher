@@ -1,0 +1,129 @@
+# Take the latest stable Google Maps (tools/apkmirror.py), patch it (patch.sh) and publish the APK.
+# Pull requests: build and keep the APK as a workflow artifact. main (push or manual run): also a GitHub release.
+#
+# Repository secrets (the same signing key as the other car apps; required on main so every release installs over
+# the last; a pull request without them, e.g. from a fork, signs with a throwaway key):
+#   RELEASE_KEYSTORE_BASE64, RELEASE_STORE_PASSWORD, RELEASE_KEY_ALIAS, RELEASE_KEY_PASSWORD
+name: build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      RELEASE: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+      APKTOOL_VERSION: 3.0.3
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0   # the whole history: the build number is main's commit count
+
+      - name: Build number
+        # Every commit on main counts one up, so each main build has its own full version "<Maps>-build<N>".
+        # Pull requests: 0 (versionName "<Maps>-dev", no update check).
+        run: echo "BUILD_NUMBER=$([ "$RELEASE" = true ] && git rev-list --count HEAD || echo 0)" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Android build tools and apktool
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;36.0.0" "platforms;android-36" >/dev/null
+          echo "BUILD_TOOLS=$ANDROID_HOME/build-tools/36.0.0" >> "$GITHUB_ENV"
+          echo "ANDROID_JAR=$ANDROID_HOME/platforms/android-36/android.jar" >> "$GITHUB_ENV"
+          curl -fsSL -o "$RUNNER_TEMP/apktool.jar" \
+            "https://github.com/iBotPeaches/Apktool/releases/download/v$APKTOOL_VERSION/apktool_$APKTOOL_VERSION.jar"
+          echo "APKTOOL=$RUNNER_TEMP/apktool.jar" >> "$GITHUB_ENV"
+
+      - name: Get the latest Maps
+        id: maps
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # APKMirror usually refuses the runners (HTTP 403). Then the build uses the copy kept in the maps-input
+          # release, which tools/maps_input.sh refreshes from a developer's machine.
+          if python -I tools/apkmirror.py "$RUNNER_TEMP/in" > "$RUNNER_TEMP/apkmirror.log"; then
+            cat "$RUNNER_TEMP/apkmirror.log"
+            VERSION=$(tail -1 "$RUNNER_TEMP/apkmirror.log")
+          else
+            echo "::warning::APKMirror refused the download; using the copy in the maps-input release"
+            gh release download maps-input --pattern 'maps-*.apk' --dir "$RUNNER_TEMP/in"
+            VERSION=$(basename "$RUNNER_TEMP"/in/maps-*.apk .apk); VERSION=${VERSION#maps-}
+          fi
+          test -f "$RUNNER_TEMP/in/maps-$VERSION.apk"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          # the APK's versionName, set by patch.sh from the same build number
+          if [ "$BUILD_NUMBER" -gt 0 ]; then FULL="$VERSION-build$BUILD_NUMBER"; else FULL="$VERSION-dev"; fi
+          echo "full=$FULL" >> "$GITHUB_OUTPUT"
+
+      - name: Signing key
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          if [ -n "$RELEASE_KEYSTORE_BASE64" ]; then
+            printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/release.keystore"
+            {
+              echo "KEYSTORE=$RUNNER_TEMP/release.keystore"
+              echo "KS_PASS=$RELEASE_STORE_PASSWORD"
+              echo "KS_ALIAS=$RELEASE_KEY_ALIAS"
+              echo "KEY_PASS=$RELEASE_KEY_PASSWORD"
+            } >> "$GITHUB_ENV"
+          elif [ "$RELEASE" = true ]; then
+            echo "::error::RELEASE_KEYSTORE_BASE64 secret is not set"; exit 1
+          else
+            echo "::warning::no signing secrets: signing with a throwaway key"
+            echo "KEYSTORE=$RUNNER_TEMP/throwaway.keystore" >> "$GITHUB_ENV"   # patch.sh creates it
+          fi
+
+      - name: Patch
+        env:
+          VERSION: ${{ steps.maps.outputs.version }}
+          FULL: ${{ steps.maps.outputs.full }}
+        run: |
+          OUT="$RUNNER_TEMP/out/maps-$FULL-carlosrpg.apk"
+          mkdir -p "$(dirname "$OUT")"
+          bash patch.sh "$RUNNER_TEMP/in/maps-$VERSION.apk" "$OUT"
+          echo "APK=$OUT" >> "$GITHUB_ENV"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: maps-${{ steps.maps.outputs.full }}-carlosrpg
+          path: ${{ env.APK }}
+          if-no-files-found: error
+
+      - name: Release
+        if: env.RELEASE == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.maps.outputs.version }}
+          FULL: ${{ steps.maps.outputs.full }}
+        run: |
+          TAG="maps-$FULL"   # the app's update check reads the number after -build
+          if gh release view "$TAG" >/dev/null 2>&1; then echo "::notice::$TAG already released"; exit 0; fi
+          printf '%s\n' "Google Maps $VERSION (latest stable on APKMirror) with a navigation layout for the car's" \
+            "instrument cluster. Google sign-in and the other Play services go through microG (MicroG-RE / ReVanced" \
+            "GmsCore). Uninstall any other Google Maps first: this build keeps Maps' application id." \
+            "" "Patcher commit: $GITHUB_SHA" > "$RUNNER_TEMP/notes.md"
+          gh release create "$TAG" "$APK" --target "$GITHUB_SHA" --title "Maps $FULL" \
+            --notes-file "$RUNNER_TEMP/notes.md"

@@ -1,0 +1,4 @@
+#!/bin/sh
+# Before every push: make sure CI's copy of Maps is the latest (tools/maps_input.sh). A failure stops the push.
+# Enable once per clone: git config core.hooksPath .githooks
+exec bash "$(git rev-parse --show-toplevel)/tools/maps_input.sh"
