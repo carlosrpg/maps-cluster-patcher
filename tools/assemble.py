@@ -13,7 +13,7 @@ import zipfile
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))   # run with python -I, which leaves it out
 
-from manifest import add_microg, add_permission, set_version_name
+from manifest import add_microg, add_permission, copy_activity, set_version_name
 
 
 def main(original, built, patch_dex, out):
@@ -23,6 +23,8 @@ def main(original, built, patch_dex, out):
     with zipfile.ZipFile(original) as src:
         # the updater (Updater.java) installs the next release itself
         manifest = add_permission(src.read("AndroidManifest.xml"), "android.permission.REQUEST_INSTALL_PACKAGES")
+        # the window QuickSettings opens on the cluster (tools/cluster_activity.py adds the class)
+        manifest = copy_activity(manifest, "com.google.android.maps.MapsActivity", "com.carlosrpg.mapscluster.ClusterMapsActivity")
         if os.environ.get("VERSION_NAME"):   # the full version patch.sh computed (Maps' + our build)
             manifest = set_version_name(manifest, os.environ["VERSION_NAME"])
             print(f"versionName {os.environ['VERSION_NAME']}")

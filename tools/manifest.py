@@ -106,6 +106,56 @@ def add_element(d, elem, attrs, parent=None):
 
 
 TYPE_INT_DEC, TYPE_INT_BOOLEAN = 0x10, 0x12
+RES_XML_END_ELEMENT = 0x103
+
+
+def copy_activity(d, source, new_name):
+    """Binary AndroidManifest.xml with a copy of <activity android:name=source> named new_name, inserted after it:
+    same attributes (theme, configChanges, ...) but android:launchMode standard and android:exported true, and none
+    of its children (intent filters, meta-data). Unchanged if new_name is already declared."""
+    d = bytearray(d)
+    _, h, _ = struct.unpack_from("<HHI", d, 0)
+    pool_at = strings = flags = None
+    found = None
+    depth = 0
+    for o, t, ch, sz in _chunks(d, h, len(d)):
+        if t == RES_STRING_POOL:
+            pool_at, (strings, flags) = (o, sz), _read_pool(d, o)
+        elif t == RES_XML_START_ELEMENT:
+            depth += 1
+            if found or strings[struct.unpack_from("<I", d, o + 20)[0]] != "activity":
+                continue
+            a_start, a_size, a_count = struct.unpack_from("<HHH", d, o + 24)
+            at = {strings[struct.unpack_from("<I", d, o + 16 + a_start + a_size * i + 4)[0]]: o + 16 + a_start + a_size * i
+                  for i in range(a_count)}
+            if "name" not in at or d[at["name"] + 15] != TYPE_STRING:
+                continue
+            name = strings[struct.unpack_from("<i", d, at["name"] + 8)[0]]
+            if name == new_name:
+                return bytes(d)
+            if name == source:
+                found = [o, sz, at, depth]
+        elif t == RES_XML_END_ELEMENT:
+            if found and len(found) == 4 and depth == found[3]:
+                found.append((o, sz))   # the source activity's own end tag
+            depth -= 1
+    assert found and len(found) == 5, f"no <activity android:name={source}>"
+    o, sz, at, _, (e, esz) = found
+    for a in ("launchMode", "exported"):
+        assert a in at, f"<activity {source}> has no android:{a} to set"
+    end = e + esz
+    copy = bytearray(d[o:o + sz] + d[e:end])
+    strings.append(new_name)
+    struct.pack_into("<i", copy, at["name"] - o + 8, len(strings) - 1)
+    struct.pack_into("<I", copy, at["name"] - o + 16, len(strings) - 1)
+    for a, kind, value in (("launchMode", TYPE_INT_DEC, 0), ("exported", TYPE_INT_BOOLEAN, 0xFFFFFFFF)):
+        struct.pack_into("<i", copy, at[a] - o + 8, -1)     # no raw string value
+        copy[at[a] - o + 15] = kind
+        struct.pack_into("<I", copy, at[a] - o + 16, value)
+    p, psz = pool_at
+    out = d[:p] + _build_pool(strings, flags) + d[p + psz:end] + copy + d[end:]
+    struct.pack_into("<I", out, 4, len(out))
+    return bytes(out)
 
 
 def add_microg(d, signature, vendor="app.revanced"):
