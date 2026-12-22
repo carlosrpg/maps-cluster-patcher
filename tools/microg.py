@@ -12,6 +12,9 @@ The same changes as ReVanced/Morphe's "GmsCore support" patch, found by stable s
    history.") returns true, so the client trusts microG's service.
 4. The Google account type, "com.google", becomes microG's (<vendor>): Maps lists, adds and asks tokens for accounts
    through Android's AccountManager too, and microG keeps its accounts under its own type.
+5. Maps' AccountManager.addAccount calls ("sign in", "add another account") go through MicrogLogin.addAccount, which
+   opens microG's own sign-in screen: a car's user is often restricted from adding accounts through Android
+   ("this change isn't allowed by your administrator"). The calls' results are not used, which the tool checks.
 The manifest side (spoof meta-data, queries, c2dm names) is manifest.add_microg, run by assemble.py.
 """
 import pathlib
@@ -20,7 +23,7 @@ import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))   # run with python -I, which leaves it out
 
-from smali import smali_files
+from smali import smali_files, write_moved
 
 # after "com.google.": the names microG answers under its vendor id (ReVanced GmsCoreSupportPatch's lists)
 NAMES = [
@@ -80,8 +83,25 @@ def force_return(text, signature, value):
     return text, count
 
 
+ADD_ACCOUNT_SIG = ("(Ljava/lang/String;Ljava/lang/String;[Ljava/lang/String;Landroid/os/Bundle;Landroid/app/Activity;"
+                   "Landroid/accounts/AccountManagerCallback;Landroid/os/Handler;)Landroid/accounts/AccountManagerFuture;")
+ADD_ACCOUNT = re.compile(r"invoke-virtual/range (\{\w+ \.\. \w+\}), Landroid/accounts/AccountManager;->addAccount"
+                         + re.escape(ADD_ACCOUNT_SIG) + r"(\n(?:\s*\n|\s*\.line \d+\n)*\s*move-result-object)?")
+
+
+def add_account(text):
+    """AccountManager.addAccount(...) -> MicrogLogin.addAccount(manager, ...), the same registers. Returns (text, count)."""
+    def call(m):
+        assert not m.group(2), "an addAccount call whose result is used"
+        return (f"invoke-static/range {m.group(1)}, Lcom/carlosrpg/mapscluster/MicrogLogin;->addAccount"
+                "(Landroid/accounts/AccountManager;" + ADD_ACCOUNT_SIG[1:])
+    new, n = ADD_ACCOUNT.subn(call, text)
+    assert "AccountManager;->addAccount(" not in new, "an addAccount call in a form the tool does not know"
+    return new, n
+
+
 def main(base, vendor="app.revanced"):
-    renamed = availability = verifier = 0
+    renamed = availability = verifier = sign_in = 0
     for f in smali_files(base):
         text = f.read_text(encoding="utf-8")
         # the checks are found in Maps' own text, before the rename moves the names they are found by
@@ -94,14 +114,19 @@ def main(base, vendor="app.revanced"):
         if VERIFIER in new:
             new, n = force_return(new, r"\)Z", "0x1")
             verifier += n
-        if new != text:
+        if "AccountManager;->addAccount(" in new:
+            new, n = add_account(new)
+            sign_in += n
+            f = write_moved(base, f, new)   # a new method reference: the class moves to the spare dex
+        elif new != text:
             f.write_text(new, encoding="utf-8")
     # fail loudly: a Maps that moved these checks would otherwise build and silently refuse microG
     assert renamed, "no com.google.android.gms literal found"
     assert availability == 1, f"GooglePlayServicesUtil availability check: {availability} matches, expected 1"
     assert verifier >= 3, f"GoogleSignatureVerifier: only {verifier} boolean checks found"
+    assert sign_in >= 1, "no AccountManager.addAccount call found"
     print(f"microG ({vendor}.android.gms): {renamed} files renamed, availability check forced, "
-          f"{verifier} signature checks forced")
+          f"{verifier} signature checks forced, {sign_in} add-account calls to microG's sign-in screen")
     return 0
 
 
