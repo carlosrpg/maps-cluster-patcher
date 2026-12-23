@@ -51,6 +51,11 @@ public final class ClusterLayout implements Application.ActivityLifecycleCallbac
     private static final float navX = 583f / 1920f, navTop = 0.3f, navMaxWidth = 450f, navScale = 1.5f;
     // trip summary (time left, distance, arrival): a box this wide at the bottom centre, this far from the bottom edge
     private static final float etaWidth = 560f, etaScale = 1.3f, etaBottom = 40f;
+    // a prompt in the trip summary (faster route, "still there?", ...) makes it tall enough to cover the car: the
+    // box then moves to the right of the car, centred where the patched Waze shows its alert, and is this wide
+    private static final float alertX = 0.76f, alertY = 0.37f, alertWidth = 420f;
+    /** Prompts Maps builds inside the trip summary. */
+    private static final String[] PROMPTS = {"navigation_prompt", "alert_prompt_titles", "navigation_prompt_confirmation"};
     // the car marker (the camera's target) in the window, as fractions from the top-left corner
     private static final float carX = 0.5f, carY = 0.71f;
     // speedometer and speed-limit sign: their left edge and centre height, beside the car marker
@@ -268,8 +273,15 @@ public final class ClusterLayout implements Application.ActivityLifecycleCallbac
                 if (clusterRoot != root) { clusterRoot = root; RENDERS_CLUSTER.clear(); clusterActive = true; MAIN.postDelayed(REAPPLY, REAPPLY_MS); }
                 if (nav != null) { width(nav, (int) (navMaxWidth / navScale)); place(nav, navScale, navX * w, navTop * h, 0.5f, 0f); }
                 if (eta != null && header != null && header.getHeight() > 0) {
-                    width(eta, (int) (etaWidth / etaScale));
-                    place(eta, etaScale, 0.5f * w, h - etaBottom - etaScale * header.getHeight(), 0.5f, 0f);
+                    if (promptIn(root, eta, header)) {
+                        width(eta, (int) (alertWidth / etaScale));
+                        // its centre on the alert's, never past the window's right edge
+                        float x = Math.min(alertX * w, w - etaBottom - alertWidth / 2f);
+                        place(eta, etaScale, x, alertY * h - etaScale * header.getHeight() / 2f, 0.5f, 0f);
+                    } else {
+                        width(eta, (int) (etaWidth / etaScale));
+                        place(eta, etaScale, 0.5f * w, h - etaBottom - etaScale * header.getHeight(), 0.5f, 0f);
+                    }
                     // the sheet goes on below its header (where the menu was): raised off the bottom edge, only the box shows
                     eta.setClipBounds(new Rect(0, 0, eta.getWidth(), header.getHeight()));
                 }
@@ -302,6 +314,22 @@ public final class ClusterLayout implements Application.ActivityLifecycleCallbac
             if (clusterRoot == root) MAIN.postDelayed(this, REAPPLY_MS);
         }
     };
+
+    // A tag key for the plain trip summary's height in this window.
+    private static final int R_ETA_HEIGHT = 0x7f5a7e05;
+
+    /** Whether the trip summary [eta] shows a prompt: one of Maps' prompt views is shown inside it, or its header is
+     *  well over the height it has with the summary alone (the smallest seen in this window). */
+    private static boolean promptIn(View root, View eta, View header) {
+        for (String name : PROMPTS) {
+            View v = byName(eta, name);
+            if (v != null && v.isShown()) return true;
+        }
+        Object plain = root.getTag(R_ETA_HEIGHT);
+        int height = header.getHeight();
+        if (plain == null || height < (Integer) plain) { root.setTag(R_ETA_HEIGHT, height); return false; }
+        return height > 1.5f * (Integer) plain;
+    }
 
     /** The column of round buttons at the map's edge (search, sound, overview): the nearest LinearLayout above one. */
     private static View buttonColumn(View root) {

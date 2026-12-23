@@ -10,6 +10,9 @@ patched Maps, while its window is on the cluster:
 - puts the speedometer, with its speed-limit sign, beside the car;
 - shows the trip summary (time left, distance, arrival) as a box at the bottom centre, 40 px above the edge, without
   the menu under it;
+- while Maps shows a prompt in the trip summary (a faster route, "still there?", ...), which makes it tall enough
+  to cover the car, moves the summary to the right of the car, centred where the patched Waze shows its alert
+  (76 % across, 37 % down);
 - hides the buttons nobody can touch there (search, sound, overview, compass, my location);
 - without a route, shows only the map: no search bar, category chips, explore sheet or tabs.
 
