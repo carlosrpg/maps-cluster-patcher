@@ -10,12 +10,16 @@ patched Maps, while its window is on the cluster:
 - puts the speedometer, with its speed-limit sign, beside the car;
 - shows the trip summary (time left, distance, arrival) as a box at the bottom centre, 40 px above the edge, without
   the menu under it;
+- while Maps shows a prompt in the trip summary (a faster route, "still there?", ...), which makes it tall enough
+  to cover the car, moves the summary to the right of the car, centred where the patched Waze shows its alert
+  (76 % across, 37 % down);
 - hides the buttons nobody can touch there (search, sound, overview, compass, my location);
 - without a route, shows only the map: no search bar, category chips, explore sheet or tabs.
 
 On the centre display Maps is unchanged. Both screens show Maps at once: Maps' own window stays on the centre
-display, and [QuickSettings](https://github.com/carlosrpg/QuickSettings) opens a second one,
-`ClusterMapsActivity`, on the cluster (see [Two windows](#two-windows)).
+display, and Maps opens a second one, `ClusterMapsActivity`, on the cluster as soon as it is opened (see
+[Two windows](#two-windows)). [QuickSettings](https://github.com/carlosrpg/QuickSettings) switches the car's
+cluster to it.
 
 The build also signs in with Google through **microG** and checks this repository for updates.
 
@@ -68,19 +72,20 @@ find what it expects.
 Maps' own activity, `MapsActivity`, is singleTask: a second window started through it lands on Maps' own task and
 moves it. So `tools/cluster_activity.py` adds `com.carlosrpg.mapscluster.ClusterMapsActivity`, a subclass of
 `MapsActivity` (made non-final) declared by a copy of its manifest entry with a standard launch mode and no intent
-filters. QuickSettings starts it on the cluster as a document task of its own; Maps' window on the centre display
-is not touched.
+filters. It runs on the cluster as a document task of its own; Maps' window on the centre display is not touched.
 
+- Maps opens it itself, as its own window is created or comes back, on display 2 (else another 1920x720 display).
+  QuickSettings may start it too: the same task comes forward.
 - Both windows belong to one Maps: a route started in the centre window shows in the cluster window at once, with
-  the cluster layout, and ends in both. A cluster window opened while a route is already running does not join it:
-  it shows the map only until the next route starts. Open it first (QuickSettings does, with "on both screens" on,
-  each time Maps comes to the front).
+  the cluster layout, and ends in both. A window created while a route is already running does not join it, which
+  is why the cluster window is opened at once and kept: a close request during a route is ignored.
+- It lives only beside Maps' own window: 2 s after that one closes, or after 3 s without one, it closes too.
 - The car's place is decided per window. Each map is drawn by a render thread of its own, and a map's frames are
   built on it: `ClusterLayout.lookAhead` replaces the look-ahead only on the render thread of the cluster window's
   map (the thread and the map's surface hold the same renderer object).
-- A new cluster window replaces an older one; QuickSettings' bring-back closes it (a package-targeted
-  `com.carlosrpg.mapscluster.CLOSE_CLUSTER_WINDOW` broadcast); and 2 s after Maps' centre window closes, the cluster
-  window closes too.
+- A new cluster window replaces an older one. QuickSettings' bring-back closes it (a package-targeted
+  `com.carlosrpg.mapscluster.CLOSE_CLUSTER_WINDOW` broadcast) when no route is running; Maps then leaves it closed
+  until its own window is created again.
 - Moving Maps' own window to the cluster (QuickSettings does that with an unpatched Maps) still works and gets the
   same layout.
 

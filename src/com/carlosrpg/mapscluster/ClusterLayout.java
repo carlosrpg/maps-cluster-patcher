@@ -1,16 +1,19 @@
 package com.carlosrpg.mapscluster;
 
 import android.app.Activity;
+import android.app.ActivityOptions;
 import android.app.Application;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.graphics.Rect;
+import android.hardware.display.DisplayManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.util.Log;
 import android.view.Display;
 import android.view.SurfaceView;
@@ -48,6 +51,11 @@ public final class ClusterLayout implements Application.ActivityLifecycleCallbac
     private static final float navX = 583f / 1920f, navTop = 0.3f, navMaxWidth = 450f, navScale = 1.5f;
     // trip summary (time left, distance, arrival): a box this wide at the bottom centre, this far from the bottom edge
     private static final float etaWidth = 560f, etaScale = 1.3f, etaBottom = 40f;
+    // a prompt in the trip summary (faster route, "still there?", ...) makes it tall enough to cover the car: the
+    // box then moves to the right of the car, centred where the patched Waze shows its alert, and is this wide
+    private static final float alertX = 0.76f, alertY = 0.37f, alertWidth = 420f;
+    /** Prompts Maps builds inside the trip summary. */
+    private static final String[] PROMPTS = {"navigation_prompt", "alert_prompt_titles", "navigation_prompt_confirmation"};
     // the car marker (the camera's target) in the window, as fractions from the top-left corner
     private static final float carX = 0.5f, carY = 0.71f;
     // speedometer and speed-limit sign: their left edge and centre height, beside the car marker
@@ -84,8 +92,11 @@ public final class ClusterLayout implements Application.ActivityLifecycleCallbac
     }
 
     // ---- two windows: Maps' own on the centre display, ClusterMapsActivity (the map) on the cluster ---------------
-    // QuickSettings starts ClusterMapsActivity (tools/cluster_activity.py) on the cluster as a document task of its
-    // own: Maps' own window, wherever it was started from, stays on the centre display.
+    // ClusterMapsActivity (tools/cluster_activity.py) runs on the cluster as a document task of its own: Maps' own
+    // window, wherever it was started from, stays on the centre display. Maps opens it itself as its own window is
+    // created, and QuickSettings may start it too (the same task comes forward). It has to exist before a route
+    // starts: both windows follow a route as it starts, and a window created later does not join it. So it is opened
+    // at once, kept while a route runs, and closed with Maps' own window.
 
     static final String CLUSTER_ACTIVITY = "com.carlosrpg.mapscluster.ClusterMapsActivity";
     /** Sent by QuickSettings (package-targeted) to close Maps' window on the cluster: its bring-back. */
@@ -103,12 +114,71 @@ public final class ClusterLayout implements Application.ActivityLifecycleCallbac
 
     private static boolean isClusterWindow(Activity a) { return CLUSTER_ACTIVITY.equals(a.getClass().getName()); }
 
+    /** QuickSettings asked for the cluster window to close: Maps does not reopen it by itself until its own window
+     *  is created again or something else opens it. */
+    private static boolean closedOnRequest;
+    /** How long the cluster window has been without a Maps window on the centre display, in REAPPLY ticks. */
+    private static int orphanTicks;
+
     @Override public void onActivityCreated(Activity a, Bundle b) {
-        if (isClusterWindow(a)) for (Activity w : windows(true)) w.finish();   // a new cluster window replaces an older one
+        if (isClusterWindow(a)) {
+            for (Activity w : windows(true)) w.finish();   // a new cluster window replaces an older one
+            closedOnRequest = false;
+        }
         if (isMain(a)) WINDOWS.add(new WeakReference<>(a));
         attach(a);
+        if (isMain(a) && !isClusterWindow(a)) { closedOnRequest = false; openClusterWindow(a); }
     }
-    @Override public void onActivityResumed(Activity a) { attach(a); Updater.onResume(a); }
+    @Override public void onActivityResumed(Activity a) {
+        attach(a);
+        Updater.onResume(a);
+        if (isMain(a) && !isClusterWindow(a) && !closedOnRequest) openClusterWindow(a);
+    }
+
+    /** Opens the cluster window from Maps' own window [centre], when the car has a cluster display and no cluster
+     *  window is there yet. The cluster is display 2, else another 1920x720 one, as QuickSettings picks it. */
+    private static void openClusterWindow(Activity centre) {
+        try {
+            if (displayId(centre) != Display.DEFAULT_DISPLAY || !windows(true).isEmpty()) return;
+            long now = SystemClock.uptimeMillis();
+            if (now - openedAt < 3000) return;   // one is starting: creation and the first resume both ask
+            openedAt = now;
+            Display cluster = null;
+            for (Display d : ((DisplayManager) centre.getSystemService(Context.DISPLAY_SERVICE)).getDisplays()) {
+                if (d.getDisplayId() == Display.DEFAULT_DISPLAY) continue;
+                if (d.getDisplayId() == CLUSTER_DISPLAY_ID) { cluster = d; break; }
+                if (cluster == null && d.getMode().getPhysicalWidth() == 1920 && d.getMode().getPhysicalHeight() == 720) cluster = d;
+            }
+            if (cluster == null) return;
+            ActivityOptions options = ActivityOptions.makeBasic();
+            options.setLaunchDisplayId(cluster.getDisplayId());
+            centre.startActivity(new Intent().setClassName(centre, CLUSTER_ACTIVITY)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NEW_DOCUMENT), options.toBundle());
+            Log.i(TAG, "cluster window opened on display " + cluster.getDisplayId());
+        } catch (Throwable t) {
+            Log.w(TAG, "the cluster window did not open", t);
+        }
+    }
+
+    private static final int CLUSTER_DISPLAY_ID = 2;
+    private static long openedAt = -3000;
+
+    private static int displayId(Activity a) {
+        try {
+            return a.getWindowManager().getDefaultDisplay().getDisplayId();
+        } catch (Throwable t) {
+            return Display.DEFAULT_DISPLAY;
+        }
+    }
+
+    /** Whether Maps' own window shows a route: its turn card is up. */
+    private static boolean routeRunning() {
+        for (Activity w : windows(false)) {
+            View card = byName(w.getWindow().getDecorView(), "trip_pager_container");
+            if (card != null && card.isShown()) return true;
+        }
+        return false;
+    }
     @Override public void onActivityStarted(Activity a) {}
     @Override public void onActivityPaused(Activity a) {}
     @Override public void onActivityStopped(Activity a) {}
@@ -146,7 +216,12 @@ public final class ClusterLayout implements Application.ActivityLifecycleCallbac
     private static void listenForQuickSettings(Application application) {
         BroadcastReceiver r = new BroadcastReceiver() {
             @Override public void onReceive(Context context, Intent intent) {
+                if (routeRunning()) {   // reopened, it would not show the route
+                    Log.i(TAG, "QuickSettings: close the cluster window: kept, a route is running");
+                    return;
+                }
                 Log.i(TAG, "QuickSettings: close the cluster window");
+                closedOnRequest = true;
                 for (Activity w : windows(true)) w.finish();
             }
         };
@@ -198,8 +273,15 @@ public final class ClusterLayout implements Application.ActivityLifecycleCallbac
                 if (clusterRoot != root) { clusterRoot = root; RENDERS_CLUSTER.clear(); clusterActive = true; MAIN.postDelayed(REAPPLY, REAPPLY_MS); }
                 if (nav != null) { width(nav, (int) (navMaxWidth / navScale)); place(nav, navScale, navX * w, navTop * h, 0.5f, 0f); }
                 if (eta != null && header != null && header.getHeight() > 0) {
-                    width(eta, (int) (etaWidth / etaScale));
-                    place(eta, etaScale, 0.5f * w, h - etaBottom - etaScale * header.getHeight(), 0.5f, 0f);
+                    if (promptIn(root, eta, header)) {
+                        width(eta, (int) (alertWidth / etaScale));
+                        // its centre on the alert's, never past the window's right edge
+                        float x = Math.min(alertX * w, w - etaBottom - alertWidth / 2f);
+                        place(eta, etaScale, x, alertY * h - etaScale * header.getHeight() / 2f, 0.5f, 0f);
+                    } else {
+                        width(eta, (int) (etaWidth / etaScale));
+                        place(eta, etaScale, 0.5f * w, h - etaBottom - etaScale * header.getHeight(), 0.5f, 0f);
+                    }
                     // the sheet goes on below its header (where the menu was): raised off the bottom edge, only the box shows
                     eta.setClipBounds(new Rect(0, 0, eta.getWidth(), header.getHeight()));
                 }
@@ -220,9 +302,34 @@ public final class ClusterLayout implements Application.ActivityLifecycleCallbac
             if (root == null) return;
             if (!root.isAttachedToWindow()) { leftCluster(); return; }
             apply(root);
+            // the cluster window lives only beside a Maps window on the centre display (it may be re-created: 3 ticks)
+            orphanTicks = windows(false).isEmpty() ? orphanTicks + 1 : 0;
+            if (orphanTicks >= 3) {
+                orphanTicks = 0;
+                for (Activity w : windows(true)) {
+                    Log.i(TAG, "no Maps window on the centre display: closing the cluster window");
+                    w.finish();
+                }
+            }
             if (clusterRoot == root) MAIN.postDelayed(this, REAPPLY_MS);
         }
     };
+
+    // A tag key for the plain trip summary's height in this window.
+    private static final int R_ETA_HEIGHT = 0x7f5a7e05;
+
+    /** Whether the trip summary [eta] shows a prompt: one of Maps' prompt views is shown inside it, or its header is
+     *  well over the height it has with the summary alone (the smallest seen in this window). */
+    private static boolean promptIn(View root, View eta, View header) {
+        for (String name : PROMPTS) {
+            View v = byName(eta, name);
+            if (v != null && v.isShown()) return true;
+        }
+        Object plain = root.getTag(R_ETA_HEIGHT);
+        int height = header.getHeight();
+        if (plain == null || height < (Integer) plain) { root.setTag(R_ETA_HEIGHT, height); return false; }
+        return height > 1.5f * (Integer) plain;
+    }
 
     /** The column of round buttons at the map's edge (search, sound, overview): the nearest LinearLayout above one. */
     private static View buttonColumn(View root) {
