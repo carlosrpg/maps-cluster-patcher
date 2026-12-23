@@ -18,6 +18,9 @@ The same changes as ReVanced/Morphe's "GmsCore support" patch, found by stable s
    not used, which the tool checks.
 6. The "add account" activity of Maps' account chooser (the one that opens Settings' add-account page, refused the
    same way) starts MicrogLogin.startSignIn instead of that page.
+7. The fused location client's requestLocationUpdates and removeLocationUpdates tell FusedShim about each callback:
+   these microG builds have no location service, so Maps' position outside a route would never update. FusedShim
+   feeds the callbacks from the device's GPS.
 The manifest side (spoof meta-data, queries, c2dm names) is manifest.add_microg, run by assemble.py.
 """
 import pathlib
@@ -117,9 +120,42 @@ def settings_add_account(text):
     return text[:m.start()] + call + text[m.end():]
 
 
+FUSED = "Lcom/google/android/gms/location/FusedLocationProviderClient;"
+LISTENER = "Lcom/google/android/gms/location/LocationListener;"
+SHIM = "Lcom/carlosrpg/mapscluster/FusedShim;"
+FUSED_METHOD = re.compile(r"^(\.method public (?:final )?(requestLocationUpdates|removeLocationUpdates)\(([^)]*)\)[^\n]*\n\s*\.locals \d+\n)"
+                          r"((?:\s*\.(?:annotation|param)\b(?:(?!\.method ).)*?\.end (?:annotation|param)\n)*)", re.M | re.S)
+
+
+def fused_location(text, callback):
+    """In the fused client's implementation: each requestLocationUpdates / removeLocationUpdates that takes a
+    callback or a listener first hands it to FusedShim.start / stop. Returns (text, count)."""
+    count = 0
+
+    def hook(m):
+        nonlocal count
+        params = re.findall(r"\[*(?:L[^;]+;|[ZBCSIJFD])", m.group(3))
+        assert not any(p in "JD" for p in params), "a wide parameter shifts the registers"
+        at = [i for i, p in enumerate(params) if p in (callback, LISTENER)]
+        if not at:
+            return m.group(0)
+        count += 1
+        name = "start" if m.group(2) == "requestLocationUpdates" else "stop"
+        return f"{m.group(1)}{m.group(4)}\n    invoke-static {{p{at[0] + 1}}}, {SHIM}->{name}(Ljava/lang/Object;)V\n"
+    return FUSED_METHOD.sub(hook, text), count
+
+
 def main(base, vendor="app.revanced"):
-    renamed = availability = verifier = sign_in = settings = 0
-    for f in smali_files(base):
+    renamed = availability = verifier = sign_in = settings = fused = 0
+    files = smali_files(base)
+    # the callback type of the fused client: what its interface's removeLocationUpdates takes besides an intent or a listener
+    interface = [f for f in files if f.as_posix().endswith("com/google/android/gms/location/FusedLocationProviderClient.smali")]
+    assert len(interface) == 1, "FusedLocationProviderClient interface not found"
+    callbacks = set(re.findall(r"removeLocationUpdates\((L[^;]+;)\)", interface[0].read_text(encoding="utf-8")))
+    callbacks -= {"Landroid/app/PendingIntent;", LISTENER}
+    assert len(callbacks) == 1, f"fused location callback type: {callbacks}"
+    callback = callbacks.pop()
+    for f in files:
         text = f.read_text(encoding="utf-8")
         # the checks are found in Maps' own text, before the rename moves the names they are found by
         is_availability = all(a in text for a in AVAILABILITY)
@@ -131,7 +167,11 @@ def main(base, vendor="app.revanced"):
         if VERIFIER in new:
             new, n = force_return(new, r"\)Z", "0x1")
             verifier += n
-        if SETTINGS_ADD in new:
+        if f".implements {FUSED}" in new:
+            new, n = fused_location(new, callback)
+            fused += n
+            f = write_moved(base, f, new)   # a new method reference: the class moves to the spare dex
+        elif SETTINGS_ADD in new:
             new = settings_add_account(new)
             settings += 1
             f = write_moved(base, f, new)   # a new method reference: the class moves to the spare dex
@@ -147,8 +187,10 @@ def main(base, vendor="app.revanced"):
     assert verifier >= 3, f"GoogleSignatureVerifier: only {verifier} boolean checks found"
     assert sign_in >= 1, "no AccountManager.addAccount call found"
     assert settings == 1, f"add-account activity that opens Settings: {settings} found, expected 1"
+    assert fused >= 2, f"fused location client: only {fused} request/remove methods with a callback found"
     print(f"microG ({vendor}.android.gms): {renamed} files renamed, availability check forced, "
-          f"{verifier} signature checks forced, {sign_in} add-account calls and the account chooser's add-account activity to microG's sign-in screen")
+          f"{verifier} signature checks forced, {sign_in} add-account calls and the account chooser's add-account activity to microG's sign-in screen, "
+          f"{fused} fused-location methods fed from GPS")
     return 0
 
 

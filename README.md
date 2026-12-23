@@ -113,6 +113,10 @@ builds of YouTube are:
   and a car's user is often restricted from that ("this change isn't allowed by your administrator"): they ask
   microG's provider first, then open microG's sign-in screen, and ask the provider again back in Maps. The account
   chooser's own "add account" activity, which opens Settings' add-account page (refused the same way), does the same.
+- Maps' position comes from the device's GPS (`FusedShim`). Outside a route Maps takes its position only from Play
+  services' fused location client, and these microG builds have no location service: the request is accepted and
+  never answered, so the blue dot went stale and a route from "your location" was never found. The client's
+  `requestLocationUpdates` and `removeLocationUpdates` now report each callback, and every one is fed from GPS.
 - The manifest gets microG's spoof meta-data (Maps' package and the SHA-1 of its certificate), so microG asks Google
   for tokens as the real Maps.
 
@@ -161,6 +165,7 @@ The cluster positions are constants at the top of `ClusterLayout.java`. To see t
 ## Files
 
 - `src/com/carlosrpg/mapscluster/ClusterLayout.java`: the cluster layout and the car's place on the map.
+- `src/com/carlosrpg/mapscluster/FusedShim.java`: Maps' position from the device's GPS.
 - `src/com/carlosrpg/mapscluster/MicrogLogin.java`: sign-in through microG's own screen.
 - `src/com/carlosrpg/mapscluster/Updater.java`, `UpdateTag.java`: update check, download and install.
 - `tools/signature.py`: original certificate (writes `gen/OriginalCert.java`).
