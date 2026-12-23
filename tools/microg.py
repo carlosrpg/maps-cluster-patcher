@@ -16,6 +16,8 @@ The same changes as ReVanced/Morphe's "GmsCore support" patch, found by stable s
    asks microG for its accounts and otherwise opens microG's own sign-in screen: a car's user is often restricted
    from adding accounts through Android ("this change isn't allowed by your administrator"). The calls' results are
    not used, which the tool checks.
+6. The "add account" activity of Maps' account chooser (the one that opens Settings' add-account page, refused the
+   same way) starts MicrogLogin.startSignIn instead of that page.
 The manifest side (spoof meta-data, queries, c2dm names) is manifest.add_microg, run by assemble.py.
 """
 import pathlib
@@ -101,8 +103,22 @@ def add_account(text):
     return new, n
 
 
+SETTINGS_ADD = '"android.settings.ADD_ACCOUNT_SETTINGS"'
+START_FOR_RESULT = re.compile(r"invoke-virtual (\{p0, \w+, \w+\}), L[^;]+;->startActivityForResult\(Landroid/content/Intent;I\)V")
+
+
+def settings_add_account(text):
+    """The activity's startActivityForResult(settings intent, code) -> MicrogLogin.startSignIn(this, intent, code)."""
+    at = text.index(SETTINGS_ADD)
+    m = START_FOR_RESULT.search(text, at, text.index(".end method", at))
+    assert m, "the add-account activity does not start Settings as expected"
+    call = (f"invoke-static {m.group(1)}, Lcom/carlosrpg/mapscluster/MicrogLogin;->startSignIn"
+            "(Landroid/app/Activity;Landroid/content/Intent;I)V")
+    return text[:m.start()] + call + text[m.end():]
+
+
 def main(base, vendor="app.revanced"):
-    renamed = availability = verifier = sign_in = 0
+    renamed = availability = verifier = sign_in = settings = 0
     for f in smali_files(base):
         text = f.read_text(encoding="utf-8")
         # the checks are found in Maps' own text, before the rename moves the names they are found by
@@ -115,7 +131,11 @@ def main(base, vendor="app.revanced"):
         if VERIFIER in new:
             new, n = force_return(new, r"\)Z", "0x1")
             verifier += n
-        if "AccountManager;->addAccount(" in new:
+        if SETTINGS_ADD in new:
+            new = settings_add_account(new)
+            settings += 1
+            f = write_moved(base, f, new)   # a new method reference: the class moves to the spare dex
+        elif "AccountManager;->addAccount(" in new:
             new, n = add_account(new)
             sign_in += n
             f = write_moved(base, f, new)   # a new method reference: the class moves to the spare dex
@@ -126,8 +146,9 @@ def main(base, vendor="app.revanced"):
     assert availability == 1, f"GooglePlayServicesUtil availability check: {availability} matches, expected 1"
     assert verifier >= 3, f"GoogleSignatureVerifier: only {verifier} boolean checks found"
     assert sign_in >= 1, "no AccountManager.addAccount call found"
+    assert settings == 1, f"add-account activity that opens Settings: {settings} found, expected 1"
     print(f"microG ({vendor}.android.gms): {renamed} files renamed, availability check forced, "
-          f"{verifier} signature checks forced, {sign_in} add-account calls to microG's sign-in screen")
+          f"{verifier} signature checks forced, {sign_in} add-account calls and the account chooser's add-account activity to microG's sign-in screen")
     return 0
 
 
