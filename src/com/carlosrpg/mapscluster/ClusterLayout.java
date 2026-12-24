@@ -84,7 +84,6 @@ public final class ClusterLayout implements Application.ActivityLifecycleCallbac
         try {
             application.registerActivityLifecycleCallbacks(new ClusterLayout());
             listenForQuickSettings(application);
-            MicrogLogin.atStart(application);
             Log.i(TAG, "installed");
         } catch (Throwable t) {
             Log.w(TAG, "install failed", t);
