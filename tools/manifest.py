@@ -171,6 +171,7 @@ def add_microg(d, signature, vendor="app.revanced"):
                         ("app.revanced.MICROG_PACKAGE_NAME", gms)):
         d = add_element(d, "meta-data", {"name": name, "value": value}, parent="application")
     d = add_element(d, "package", {"name": gms}, parent="queries")
+    d = add_permission(d, vendor + ".org.microg.gms.EXTENDED_ACCESS")   # MicrogSignIn asks for it
     return _map_pool(d, lambda s: vendor + s[10:] if s.startswith("com.google.android.c2dm") else s)
 
 

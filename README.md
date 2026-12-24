@@ -106,13 +106,16 @@ builds of YouTube are:
 - The client's availability check and Google signature checks pass for microG.
 - The Google account type, `com.google`, becomes microG's (`app.revanced`): Maps also lists accounts and asks for
   tokens through Android's `AccountManager`, where microG keeps its accounts under its own type.
-- Sign-in works as in the patched Waze: the account lives in microG and is added on microG's own screen, never
-  through Android (`MicrogLogin`). Maps lists accounts through Android, where microG's account shows only once
-  microG has made it visible to Maps; microG does that when its account provider is asked, so the patch asks it as
-  Maps starts. Maps' "Sign in" and "Add another account" would ask Android's `AccountManager` to add an account,
-  and a car's user is often restricted from that ("this change isn't allowed by your administrator"): they ask
-  microG's provider first, then open microG's sign-in screen, and ask the provider again back in Maps. The account
-  chooser's own "add account" activity, which opens Settings' add-account page (refused the same way), does the same.
+- Sign-in is the patched Waze's (`MicrogSignIn`): "Sign in", "Add another account" and the account chooser's "add
+  account" open microG's own account picker. It lists microG's accounts and adds a new one on microG's own login
+  screen. Picking one makes it visible to Maps, and Maps gets it back as the account that was added. Android is
+  never asked to add an account: a car's user is not allowed to ("this change isn't allowed by your administrator").
+- The first sign-in asks for a permission, microG's `EXTENDED_ACCESS`. ReVanced GmsCore 0.3.13 keeps some calls (its
+  account list, an account's capabilities) for apps with Google's real signature, or whose original package is not
+  installed. The patched Waze is renamed and passes; Maps keeps its package name, and without the permission it stays
+  signed out after the pick. Until it is allowed Maps is given no accounts, so its sign-in button stays and asks again.
+- Maps' receiver that renews its geofences after a boot or an update is off: it waits for an answer ReVanced GmsCore
+  0.3.13 never gives, and Android closed Maps for it after a minute.
 - Maps' position comes from the device's GPS (`FusedShim`). Outside a route Maps takes its position only from Play
   services' fused location client, and these microG builds have no location service: the request is accepted and
   never answered, so the blue dot went stale and a route from "your location" was never found. The client's
@@ -120,8 +123,11 @@ builds of YouTube are:
 - The manifest gets microG's spoof meta-data (Maps' package and the SHA-1 of its certificate), so microG asks Google
   for tokens as the real Maps.
 
-On the car: install MicroG-RE (https://github.com/MorpheApp/MicroG-RE/releases), add the Google account in its
-settings, then open Maps: it picks the account up by itself. `MICROG_SIGNATURE= bash patch.sh ...` builds for Google
+On the car: with microG installed (ReVanced GmsCore, or MicroG-RE,
+https://github.com/MorpheApp/MicroG-RE/releases), tap "Sign in" in Maps, allow the permission
+(Android calls it "an unknown action") and pick the account. After refusing it twice Android no longer asks; allow it
+with `adb shell pm grant --user 10 com.google.android.apps.maps app.revanced.org.microg.gms.EXTENDED_ACCESS`
+and open Maps again. `MICROG_SIGNATURE= bash patch.sh ...` builds for Google
 Play services instead. Without microG installed Maps still navigates, signed out.
 
 ## Updates
@@ -166,7 +172,7 @@ The cluster positions are constants at the top of `ClusterLayout.java`. To see t
 
 - `src/com/carlosrpg/mapscluster/ClusterLayout.java`: the cluster layout and the car's place on the map.
 - `src/com/carlosrpg/mapscluster/FusedShim.java`: Maps' position from the device's GPS.
-- `src/com/carlosrpg/mapscluster/MicrogLogin.java`: sign-in through microG's own screen.
+- `src/com/carlosrpg/mapscluster/MicrogSignIn.java`: sign-in through microG's own account picker.
 - `src/com/carlosrpg/mapscluster/Updater.java`, `UpdateTag.java`: update check, download and install.
 - `tools/signature.py`: original certificate (writes `gen/OriginalCert.java`).
 - `tools/camera.py`, `tools/hook_oncreate.py`, `tools/microg.py`, `tools/smali.py`: the hooks in Maps' code.
