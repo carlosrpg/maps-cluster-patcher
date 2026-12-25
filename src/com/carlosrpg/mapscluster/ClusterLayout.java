@@ -84,6 +84,7 @@ public final class ClusterLayout implements Application.ActivityLifecycleCallbac
         try {
             application.registerActivityLifecycleCallbacks(new ClusterLayout());
             listenForQuickSettings(application);
+            UiScale.listen(application);
             Log.i(TAG, "installed");
         } catch (Throwable t) {
             Log.w(TAG, "install failed", t);
@@ -100,9 +101,6 @@ public final class ClusterLayout implements Application.ActivityLifecycleCallbac
     static final String CLUSTER_ACTIVITY = "com.carlosrpg.mapscluster.ClusterMapsActivity";
     /** Sent by QuickSettings (package-targeted) to close Maps' window on the cluster: its bring-back. */
     static final String ACTION_CLOSE_CLUSTER = "com.carlosrpg.mapscluster.CLOSE_CLUSTER_WINDOW";
-    /** After the last centre window really closes, the cluster window waits this long, then closes too. */
-    private static final long ORPHAN_MS = 2000;
-
     /** Every live Maps main window (MapsActivity or its cluster subclass). */
     private static final List<WeakReference<Activity>> WINDOWS = new ArrayList<>();
 
@@ -116,8 +114,28 @@ public final class ClusterLayout implements Application.ActivityLifecycleCallbac
     /** QuickSettings asked for the cluster window to close: Maps does not reopen it by itself until its own window
      *  is created again or something else opens it. */
     private static boolean closedOnRequest;
-    /** How long the cluster window has been without a Maps window on the centre display, in REAPPLY ticks. */
-    private static int orphanTicks;
+    private static final long WATCH_MS = 1000;
+    /** How many checks in a row found the cluster window without a Maps window on the centre display. */
+    private static int orphanChecks;
+
+    /**
+     * Runs from a cluster window's creation to its end, whatever it shows: it lives only beside Maps' own window.
+     * That one may have been closed, or have died with the process, after which Android brings back only the windows
+     * that were in sight, the cluster's among them. It may also just be re-created: three checks.
+     */
+    private static final Runnable WATCH = new Runnable() {
+        @Override public void run() {
+            List<Activity> cluster = windows(true);
+            if (cluster.isEmpty()) return;
+            orphanChecks = windows(false).isEmpty() ? orphanChecks + 1 : 0;
+            if (orphanChecks >= 3) {
+                Log.i(TAG, "no Maps window on the centre display: closing the cluster window");
+                for (Activity w : cluster) w.finishAndRemoveTask();
+                return;
+            }
+            MAIN.postDelayed(this, WATCH_MS);
+        }
+    };
 
     @Override public void onActivityCreated(Activity a, Bundle b) {
         if (isClusterWindow(a)) {
@@ -125,6 +143,11 @@ public final class ClusterLayout implements Application.ActivityLifecycleCallbac
             closedOnRequest = false;
         }
         if (isMain(a)) WINDOWS.add(new WeakReference<>(a));
+        if (isClusterWindow(a)) {
+            orphanChecks = 0;
+            MAIN.removeCallbacks(WATCH);
+            MAIN.postDelayed(WATCH, WATCH_MS);
+        }
         attach(a);
         if (isMain(a) && !isClusterWindow(a)) { closedOnRequest = false; openClusterWindow(a); }
     }
@@ -183,22 +206,9 @@ public final class ClusterLayout implements Application.ActivityLifecycleCallbac
     @Override public void onActivityStopped(Activity a) {}
     @Override public void onActivitySaveInstanceState(Activity a, Bundle b) {}
     @Override public void onActivityDestroyed(Activity a) {
-        boolean wasCentre = isMain(a) && !isClusterWindow(a);
         for (Iterator<WeakReference<Activity>> it = WINDOWS.iterator(); it.hasNext(); ) {
             Activity w = it.next().get();
             if (w == null || w == a) it.remove();
-        }
-        // Maps closed on the centre display (not recreated): the map on the cluster would stay with nobody to drive it
-        if (wasCentre && a.isFinishing()) {
-            MAIN.postDelayed(new Runnable() {
-                @Override public void run() {
-                    if (!windows(false).isEmpty()) return;
-                    for (Activity w : windows(true)) {
-                        Log.i(TAG, "Maps closed on the centre display: closing its cluster window");
-                        w.finish();
-                    }
-                }
-            }, ORPHAN_MS);
         }
     }
 
@@ -210,6 +220,11 @@ public final class ClusterLayout implements Application.ActivityLifecycleCallbac
             if (w != null && !w.isFinishing() && !w.isDestroyed() && isClusterWindow(w) == cluster) out.add(w);
         }
         return out;
+    }
+
+    /** Draws Maps' own windows anew, at the size UiScale now gives. */
+    static void recreateCentre() {
+        for (Activity w : windows(false)) w.recreate();
     }
 
     private static void listenForQuickSettings(Application application) {
@@ -301,15 +316,6 @@ public final class ClusterLayout implements Application.ActivityLifecycleCallbac
             if (root == null) return;
             if (!root.isAttachedToWindow()) { leftCluster(); return; }
             apply(root);
-            // the cluster window lives only beside a Maps window on the centre display (it may be re-created: 3 ticks)
-            orphanTicks = windows(false).isEmpty() ? orphanTicks + 1 : 0;
-            if (orphanTicks >= 3) {
-                orphanTicks = 0;
-                for (Activity w : windows(true)) {
-                    Log.i(TAG, "no Maps window on the centre display: closing the cluster window");
-                    w.finish();
-                }
-            }
             if (clusterRoot == root) MAIN.postDelayed(this, REAPPLY_MS);
         }
     };

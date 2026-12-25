@@ -16,7 +16,7 @@ patched Maps, while its window is on the cluster:
 - hides the buttons nobody can touch there (search, sound, overview, compass, my location);
 - without a route, shows only the map: no search bar, category chips, explore sheet or tabs.
 
-On the centre display Maps is unchanged. Both screens show Maps at once: Maps' own window stays on the centre
+On the centre display Maps is drawn larger, at the density picked in QuickSettings (`UiScale`, 360 dpi unless changed). Both screens show Maps at once: Maps' own window stays on the centre
 display, and Maps opens a second one, `ClusterMapsActivity`, on the cluster as soon as it is opened (see
 [Two windows](#two-windows)). [QuickSettings](https://github.com/carlosrpg/QuickSettings) switches the car's
 cluster to it.
@@ -79,7 +79,7 @@ filters. It runs on the cluster as a document task of its own; Maps' window on t
 - Both windows belong to one Maps: a route started in the centre window shows in the cluster window at once, with
   the cluster layout, and ends in both. A window created while a route is already running does not join it, which
   is why the cluster window is opened at once and kept: a close request during a route is ignored.
-- It lives only beside Maps' own window: 2 s after that one closes, or after 3 s without one, it closes too.
+- It lives only beside Maps' own window: 3 s without one (closed, or lost with the process) and it closes too.
 - The car's place is decided per window. Each map is drawn by a render thread of its own, and a map's frames are
   built on it: `ClusterLayout.lookAhead` replaces the look-ahead only on the render thread of the cluster window's
   map (the thread and the map's surface hold the same renderer object).
@@ -177,6 +177,10 @@ The cluster positions are constants at the top of `ClusterLayout.java`. To see t
 - `tools/signature.py`: original certificate (writes `gen/OriginalCert.java`).
 - `tools/camera.py`, `tools/hook_oncreate.py`, `tools/microg.py`, `tools/smali.py`: the hooks in Maps' code.
 - `tools/cluster_activity.py`: adds the cluster window class (ClusterMapsActivity).
+- `tools/ui_scale.py`, `UiScale.java`: the size on the centre display. Asked of QuickSettings at each start (its
+  `ui_dpi` provider call) and changed live by its `com.carlosrpg.UI_DPI` broadcast. To try one by hand:
+  `adb shell am broadcast --user 10 -a com.carlosrpg.UI_DPI -p com.google.android.apps.maps --ei dpi 420`.
+  Android 15's own app scaling (`display_compatibility` setting) overrides it on the AAOS15 emulator: set it to 1.0.
 - `tools/assemble.py`, `tools/manifest.py`, `tools/verify.py`: APK assembly, manifest edits and checks.
 - `tools/apkmirror.py`, `tools/maps_input.sh`: the input APK.
 - `patch.sh`: the whole process.
