@@ -6,9 +6,9 @@ tablet layout: a turn card across the top-left, a menu sheet over half the map, 
 patched Maps, while its window is on the cluster:
 
 - shows the turn card narrow (at most 450 px) at the ellipse's north-west, where the patched Waze shows its own;
-- keeps the car at the bottom centre of the map (50 % across, 70 % down);
+- keeps the car at the bottom centre of the map (50 % across, 68 % down);
 - puts the speedometer, with its speed-limit sign, beside the car;
-- shows the trip summary (time left, distance, arrival) as a box at the bottom centre, 50 px above the edge, without
+- shows the trip summary (time left, distance, arrival) as a box at the bottom centre, 60 px above the edge, without
   the menu under it;
 - while Maps shows a prompt in the trip summary (a faster route, "still there?", ...), which makes it tall enough
   to cover the car, moves the summary to the right of the car, centred where the patched Waze shows its alert
@@ -20,10 +20,6 @@ On the centre display Maps is drawn larger, at the density picked in QuickSettin
 display, and Maps opens a second one, `ClusterMapsActivity`, on the cluster as soon as it is opened (see
 [Two windows](#two-windows)). [QuickSettings](https://github.com/carlosrpg/QuickSettings) switches the car's
 cluster to it.
-
-During a route Maps ignores its own theme and goes light by day and dark after sunset. Here its automatic colours
-follow the theme picked in Maps' settings instead (light, dark or the system's), on both displays; a day or night
-scheme picked in the navigation settings still wins.
 
 The build also signs in with Google through **microG** and checks this repository for updates.
 
@@ -58,11 +54,9 @@ jar), Python 3. A build takes about six minutes, nearly all of it apktool rebuil
    sits in the window. The class is found by its `toString` labels, and the look-ahead goes through
    `ClusterLayout.lookAhead` as each camera position is built.
 3. **The cluster window** (`tools/cluster_activity.py`, [Two windows](#two-windows)).
-4. **The colours of a route** (`tools/nav_theme.py`, `NavTheme`): the automatic choice of Maps' navigation night mode
-   controller is replaced by Maps' theme setting.
-5. **microG** (`tools/microg.py`, below).
-6. **One call** at the top of the Application's `onCreate` (`tools/hook_oncreate.py`): `ClusterLayout.install`.
-7. **The patch classes** (`src/`), compiled to a dex added after Maps' last one, and the install permission in the
+4. **microG** (`tools/microg.py`, below).
+5. **One call** at the top of the Application's `onCreate` (`tools/hook_oncreate.py`): `ClusterLayout.install`.
+6. **The patch classes** (`src/`), compiled to a dex added after Maps' last one, and the install permission in the
    manifest (for the updater).
 
 Maps' dex files are full (65536 method references each), so a class that gains a call to the patch classes moves to
@@ -183,7 +177,6 @@ The cluster positions are constants at the top of `ClusterLayout.java`. To see t
 - `tools/signature.py`: original certificate (writes `gen/OriginalCert.java`).
 - `tools/camera.py`, `tools/hook_oncreate.py`, `tools/microg.py`, `tools/smali.py`: the hooks in Maps' code.
 - `tools/cluster_activity.py`: adds the cluster window class (ClusterMapsActivity).
-- `tools/nav_theme.py`, `NavTheme.java`: the colours of a route.
 - `tools/ui_scale.py`, `UiScale.java`: the size on the centre display. Asked of QuickSettings at each start (its
   `ui_dpi` provider call) and changed live by its `com.carlosrpg.UI_DPI` broadcast. To try one by hand:
   `adb shell am broadcast --user 10 -a com.carlosrpg.UI_DPI -p com.google.android.apps.maps --ei dpi 420`.

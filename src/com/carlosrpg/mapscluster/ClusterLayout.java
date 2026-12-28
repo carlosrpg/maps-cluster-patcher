@@ -50,14 +50,14 @@ public final class ClusterLayout implements Application.ActivityLifecycleCallbac
     // turn card: its centre x and top, the widest it shows (px) and its scale (the cluster is 107 dpi: Maps draws small)
     private static final float navX = 583f / 1920f, navTop = 0.3f, navMaxWidth = 450f, navScale = 1.5f;
     // trip summary (time left, distance, arrival): a box this wide at the bottom centre, this far from the bottom edge
-    private static final float etaWidth = 560f, etaScale = 1.3f, etaBottom = 50f;
+    private static final float etaWidth = 560f, etaScale = 1.3f, etaBottom = 60f;
     // a prompt in the trip summary (faster route, "still there?", ...) makes it tall enough to cover the car: the
     // box then moves to the right of the car, centred where the patched Waze shows its alert, and is this wide
     private static final float alertX = 0.76f, alertY = 0.37f, alertWidth = 420f;
     /** Prompts Maps builds inside the trip summary. */
     private static final String[] PROMPTS = {"navigation_prompt", "alert_prompt_titles", "navigation_prompt_confirmation"};
     // the car marker (the camera's target) in the window, as fractions from the top-left corner
-    private static final float carX = 0.5f, carY = 0.696f;
+    private static final float carX = 0.5f, carY = 0.682f;
     // speedometer and speed-limit sign: their left edge and centre height, beside the car marker
     private static final float speedX = 0.55f, speedScale = 2.2f;
     /** Buttons and panels over the map that nobody can touch on the cluster. */
@@ -81,7 +81,6 @@ public final class ClusterLayout implements Application.ActivityLifecycleCallbac
 
     /** Called first thing in Application.onCreate (tools/hook_oncreate.py). */
     public static void install(Application application) {
-        NavTheme.app = application;
         try {
             application.registerActivityLifecycleCallbacks(new ClusterLayout());
             listenForQuickSettings(application);
