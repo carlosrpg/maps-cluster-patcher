@@ -6,9 +6,9 @@ tablet layout: a turn card across the top-left, a menu sheet over half the map, 
 patched Maps, while its window is on the cluster:
 
 - shows the turn card narrow (at most 450 px) at the ellipse's north-west, where the patched Waze shows its own;
-- keeps the car at the bottom centre of the map (50 % across, 71 % down);
+- keeps the car at the bottom centre of the map (50 % across, 68 % down);
 - puts the speedometer, with its speed-limit sign, beside the car;
-- shows the trip summary (time left, distance, arrival) as a box at the bottom centre, 40 px above the edge, without
+- shows the trip summary (time left, distance, arrival) as a box at the bottom centre, 60 px above the edge, without
   the menu under it;
 - while Maps shows a prompt in the trip summary (a faster route, "still there?", ...), which makes it tall enough
   to cover the car, moves the summary to the right of the car, centred where the patched Waze shows its alert
